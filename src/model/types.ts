@@ -13,6 +13,7 @@ export type WFKind =
   | 'dropdown'
   | 'toggle'
   | 'icon'
+  | 'drawing'
 
 export type FrameKind = 'mobile' | 'desktop' | 'browser'
 
@@ -33,6 +34,12 @@ export interface ScrawlElement {
   fontSize?: number
   /** User-chosen grayscale override; interpreted per-kind (background fill vs. text/icon color). */
   color?: string
+  /**
+   * Freehand stroke path for 'drawing' elements: a flat [x0,y0,x1,y1,…] list of
+   * points normalized to [0,1] within the element's box, so the stroke moves,
+   * resizes, and snaps like any other element (stroke width stays constant).
+   */
+  points?: number[]
   /** Elements sharing a groupId form a single-level group; absent = ungrouped. */
   groupId?: string
 }

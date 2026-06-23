@@ -8,6 +8,7 @@ import {
   Image,
   Monitor,
   MousePointer2,
+  Pen,
   RectangleHorizontal,
   Smartphone,
   Smile,
@@ -22,7 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
-import { ELEMENT_GROUPS, FRAME_SPECS, SHAPE_SPECS, iconSpec, type ElementSpec } from '../model/palette'
+import { ELEMENT_GROUPS, FRAME_SPECS, PEN_SPEC, SHAPE_SPECS, iconSpec, type ElementSpec } from '../model/palette'
 import { ICON_MAP, searchIcons } from '../canvas/icons'
 import type { FrameKind, WFKind } from '../model/types'
 
@@ -44,6 +45,7 @@ const ELEMENT_ICONS: Record<WFKind, LucideIcon> = {
   dropdown: SquareChevronDown,
   toggle: ToggleLeft,
   icon: Smile,
+  drawing: Pen,
 }
 
 const SHAPE_KINDS = new Set(SHAPE_SPECS.map((s) => s.kind))
@@ -54,7 +56,7 @@ const FRAME_ICONS: Record<FrameKind, LucideIcon> = {
   browser: AppWindow,
 }
 
-const ELEMENT_SHORTCUTS: Partial<Record<WFKind, string>> = { box: 'B', text: 'T', image: 'I' }
+const ELEMENT_SHORTCUTS: Partial<Record<WFKind, string>> = { box: 'B', text: 'T', image: 'I', drawing: 'P' }
 
 export function Toolbar() {
   const activeTool = useStore((s) => s.activeTool)
@@ -105,6 +107,17 @@ export function Toolbar() {
         aria-label="Select"
       >
         <MousePointer2 size={17} />
+      </button>
+
+      <button
+        className={`tool-btn ${activeKind === 'drawing' ? 'active' : ''}`}
+        data-tip="Pen (P)"
+        onClick={() =>
+          setActiveTool(activeKind === 'drawing' ? null : { type: 'element', spec: PEN_SPEC })
+        }
+        aria-label="Pen"
+      >
+        <Pen size={17} />
       </button>
 
       <div className="toolbar-divider" />

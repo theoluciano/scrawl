@@ -104,6 +104,24 @@ export function ElementShapes({ el, hideLabel = false }: { el: ScrawlElement; hi
     case 'icon':
       return <IconShape el={el} />
 
+    case 'drawing': {
+      // Normalized [0,1] path points scale to the current box, so the stroke
+      // resizes with the element while its width stays constant.
+      const pts = (el.points ?? []).map((v, i) => (i % 2 === 0 ? v * w : v * h))
+      return (
+        <Line
+          points={pts}
+          stroke={color ?? TEXT}
+          strokeWidth={2}
+          lineCap="round"
+          lineJoin="round"
+          tension={0.25}
+          // Fatten the clickable area so the thin stroke is easy to grab/select.
+          hitStrokeWidth={12}
+        />
+      )
+    }
+
     case 'circle':
       return (
         <Ellipse

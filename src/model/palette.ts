@@ -72,3 +72,10 @@ export const ELEMENT_GROUPS: ElementGroup[] = [
     ],
   },
 ]
+
+/**
+ * The freehand pen. Lives outside ELEMENT_GROUPS because it sits in its own slot
+ * at the top of the toolbar (under Select). w/h are unused — a click without
+ * dragging draws nothing; the box is derived from the stroke when committed.
+ */
+export const PEN_SPEC: ElementSpec = { label: 'Pen', kind: 'drawing', w: 0, h: 0 }

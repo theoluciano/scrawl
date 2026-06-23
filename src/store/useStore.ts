@@ -109,6 +109,16 @@ interface StoreState {
 
   /** Place the armed tool at the given world-space bounds; clears the tool unless keepTool. */
   placeAt: (bounds: { x: number; y: number; w: number; h: number }, keepTool?: boolean) => void
+  /**
+   * Commit a freehand pen stroke as a 'drawing' element. `bounds` is the stroke's
+   * world-space box and `points` its path normalized to that box. Keeps the pen
+   * armed unless keepTool is false, so consecutive strokes don't re-arm the tool.
+   */
+  placeDrawing: (
+    bounds: { x: number; y: number; w: number; h: number },
+    points: number[],
+    keepTool?: boolean,
+  ) => void
   updateNodes: (patches: { id: string; patch: NodePatch }[]) => void
   deleteSelected: () => void
   duplicateSelected: () => void
@@ -253,6 +263,30 @@ export const useStore = create<StoreState>()(
             activeTool: keepTool ? s.activeTool : null,
           }))
         }
+      },
+
+      placeDrawing: (b, points, keepTool = true) => {
+        const tool = get().activeTool
+        if (!tool || tool.type !== 'element') return
+        const el: ScrawlElement = {
+          id: nanoid(8),
+          kind: 'drawing',
+          x: Math.round(b.x),
+          y: Math.round(b.y),
+          w: Math.round(b.w),
+          h: Math.round(b.h),
+          label: '',
+          points,
+        }
+        set((s) => ({
+          past: [...s.past, s.doc].slice(-HISTORY_LIMIT),
+          future: [],
+          doc: { ...s.doc, updatedAt: now(), elements: [...s.doc.elements, el] },
+          selectedIds: [el.id],
+          duplicateOffset: null,
+          editingId: null,
+          activeTool: keepTool ? s.activeTool : null,
+        }))
       },
 
       updateNodes: (patches) =>

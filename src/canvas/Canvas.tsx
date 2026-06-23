@@ -2,17 +2,20 @@ import Konva from 'konva'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Group, Layer, Line, Rect, Stage, Transformer } from 'react-konva'
 import { useStore } from '../store/useStore'
-import { ELEMENT_GROUPS, SHAPE_SPECS } from '../model/palette'
+import { ELEMENT_GROUPS, PEN_SPEC, SHAPE_SPECS } from '../model/palette'
 import { ArtboardShapes, ElementShapes } from './shapes'
 import { snapBounds } from './snapping'
-import { SELECT, SNAP_THRESHOLD } from './constants'
+import { SELECT, SNAP_THRESHOLD, TEXT } from './constants'
 import { LabelEditor } from './LabelEditor'
 import { stageHandle } from './stageHandle'
 
 /** Drags smaller than this (screen px) count as a click → place at default size. */
 const CLICK_DRAG_THRESHOLD = 6
 
-const TOOL_SHORTCUTS: Record<string, string> = { b: 'box', t: 'text', i: 'image' }
+const TOOL_SHORTCUTS: Record<string, string> = { b: 'box', t: 'text', i: 'image', p: 'drawing' }
+
+/** Padding (world px) added around a freehand stroke's box so it isn't visually clipped. */
+const DRAW_PAD = 4
 
 /** Kinds whose label is rendered (and therefore editable via double-click). */
 const LABELED_KINDS = new Set(['text', 'input', 'textarea', 'button', 'checkbox', 'radio', 'dropdown'])
@@ -43,6 +46,8 @@ export function Canvas() {
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(
     null,
   )
+  // In-progress freehand pen stroke: a flat [x0,y0,x1,y1,…] list in world space.
+  const [drawing, setDrawing] = useState<number[] | null>(null)
   /** Selection to fall back to when a marquee resolves (shift = add to existing). */
   const marqueeRef = useRef<{ additive: boolean; startSel: string[] } | null>(null)
 
@@ -57,6 +62,7 @@ export function Canvas() {
     setActiveTool,
     setInteracting,
     placeAt,
+    placeDrawing,
     pushHistory,
     updateNodes,
     setSelection,
@@ -172,7 +178,7 @@ export function Canvas() {
         setActiveTool(null)
         setPlacing(null)
       } else if (!mod && TOOL_SHORTCUTS[key]) {
-        const spec = [...SHAPE_SPECS, ...ELEMENT_GROUPS.flatMap((g) => g.items)].find(
+        const spec = [PEN_SPEC, ...SHAPE_SPECS, ...ELEMENT_GROUPS.flatMap((g) => g.items)].find(
           (i) => i.kind === TOOL_SHORTCUTS[key],
         )
         if (spec) setActiveTool({ type: 'element', spec })
@@ -217,6 +223,11 @@ export function Canvas() {
       const pointer = stageRef.current?.getPointerPosition()
       if (!pointer) return
       const w = toWorld(pointer)
+      // The pen draws a freehand path instead of dragging out a placement box.
+      if (activeTool.type === 'element' && activeTool.spec.kind === 'drawing') {
+        setDrawing([w.x, w.y])
+        return
+      }
       setPlacing({ x0: w.x, y0: w.y, x1: w.x, y1: w.y })
       return
     }
@@ -239,11 +250,39 @@ export function Canvas() {
     const pointer = stageRef.current?.getPointerPosition()
     if (!pointer) return
     const w = toWorld(pointer)
-    if (placing) setPlacing({ ...placing, x1: w.x, y1: w.y })
+    if (drawing) setDrawing([...drawing, w.x, w.y])
+    else if (placing) setPlacing({ ...placing, x1: w.x, y1: w.y })
     else if (marquee) setMarquee({ ...marquee, x1: w.x, y1: w.y })
   }
 
   function onStageMouseUp(e: Konva.KonvaEventObject<MouseEvent>) {
+    if (drawing) {
+      const pts = drawing
+      setDrawing(null)
+      // Need at least two points, and a stroke with some extent — a plain click draws nothing.
+      if (pts.length >= 4) {
+        const xs = pts.filter((_, i) => i % 2 === 0)
+        const ys = pts.filter((_, i) => i % 2 === 1)
+        const minX = Math.min(...xs)
+        const minY = Math.min(...ys)
+        const extentX = Math.max(...xs) - minX
+        const extentY = Math.max(...ys) - minY
+        if (extentX >= 2 || extentY >= 2) {
+          const x = minX - DRAW_PAD
+          const y = minY - DRAW_PAD
+          const w = extentX + DRAW_PAD * 2
+          const h = extentY + DRAW_PAD * 2
+          // Normalize to the padded box and trim precision to keep the document small.
+          const norm = pts.map((v, i) =>
+            Math.round((((i % 2 === 0 ? v - x : v - y) / (i % 2 === 0 ? w : h))) * 1000) / 1000,
+          )
+          // Hold shift/alt to disarm the pen after this stroke; otherwise it stays armed.
+          placeDrawing({ x, y, w, h }, norm, !(e.evt.shiftKey || e.evt.altKey))
+        }
+      }
+      return
+    }
+
     if (placing && activeTool) {
       const dx = Math.abs(placing.x1 - placing.x0) * camera.zoom
       const dy = Math.abs(placing.y1 - placing.y0) * camera.zoom
@@ -573,6 +612,18 @@ export function Canvas() {
               strokeWidth={1.5 / camera.zoom}
               dash={[6 / camera.zoom, 4 / camera.zoom]}
               fill="rgba(99, 102, 241, 0.06)"
+              listening={false}
+            />
+          )}
+
+          {drawing && drawing.length >= 4 && (
+            <Line
+              points={drawing}
+              stroke={TEXT}
+              strokeWidth={2}
+              lineCap="round"
+              lineJoin="round"
+              tension={0.25}
               listening={false}
             />
           )}
