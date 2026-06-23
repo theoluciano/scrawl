@@ -8,9 +8,9 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 
-# Object storage for published scrawl documents.
-[[r2_buckets]]
+# Key-value storage for published scrawl documents (one JSON blob per share id).
+[[kv_namespaces]]
 binding = "SCRAWLS"
-bucket_name = "scrawl"
+id = "84047d30dd31441d851aca909737e014"
 
 # PUBLISH_KEY is provided via .dev.vars (local) and `wrangler secret put PUBLISH_KEY` (prod).

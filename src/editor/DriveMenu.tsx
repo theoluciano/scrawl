@@ -29,7 +29,7 @@ interface DriveMenuProps {
 /**
  * Optional Google Drive panel: connect, save the current canvas to the user's Drive,
  * and reopen previously saved scrawls. Renders nothing when no client id is configured.
- * Lives next to the R2 "Share" flow without touching it.
+ * Lives next to the KV "Share" flow without touching it.
  */
 export function DriveMenu({ onToast, onAfterLoad, onConnected }: DriveMenuProps) {
   const ref = useRef<HTMLDivElement>(null)

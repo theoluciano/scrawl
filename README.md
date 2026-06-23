@@ -2,7 +2,7 @@
 
 A minimal, focused wireframing tool — drag low-fi UI elements onto artboards to mock up screens,
 then **Publish** to a public, login-free share link. A web app (installable as a PWA), built on
-**react-konva** (MIT, no watermark, no fee) with a Cloudflare Worker + R2 for sharing.
+**react-konva** (MIT, no watermark, no fee) with a Cloudflare Worker + KV for sharing.
 
 ## What it does
 
@@ -39,10 +39,10 @@ src/
   editor/Editor.tsx   # sidebar (title, actions, palette) + canvas + zoom controls
   viewer/Viewer.tsx   # read-only render of a published doc (fit, pan/zoom to look around)
   editor/DriveMenu.tsx # optional Google Drive panel (connect, save, reopen)
-  api.ts              # publish / fetch client (R2 share links)
+  api.ts              # publish / fetch client (KV share links)
   drive.ts            # optional Google Drive client (browser OAuth, drive.file scope)
 worker/index.ts       # Cloudflare Worker (Hono): /api/publish, /api/doc/:id, serves the SPA
-wrangler.toml         # Worker config: R2 bucket + static assets + SPA fallback
+wrangler.toml         # Worker config: KV namespace + static assets + SPA fallback
 ```
 
 The Konva shape renderers in `canvas/shapes.tsx` are shared by the editor and the public viewer, so
@@ -61,7 +61,7 @@ npm run worker:dev   # wrangler dev at :8787 (Vite proxies /api → here)
 
 ```bash
 npm run build        # type-check + build the SPA into dist/
-npm run worker:dev   # serves SPA + API + simulated R2 at http://localhost:8787
+npm run worker:dev   # serves SPA + API + simulated KV at http://localhost:8787
 ```
 
 Open http://localhost:8787 — drop elements, then **Publish** and open the returned `/w/<id>` link.
@@ -69,7 +69,7 @@ Open http://localhost:8787 — drop elements, then **Publish** and open the retu
 ## Deploy (Cloudflare, free tier)
 
 ```bash
-npx wrangler r2 bucket create scrawl
+npx wrangler kv namespace create SCRAWLS     # then put the printed id in wrangler.toml
 npx wrangler secret put PUBLISH_KEY          # set a real publish secret
 VITE_PUBLISH_KEY=<same-secret> npm run build  # bake the matching key into the SPA
 npx wrangler deploy
@@ -80,7 +80,7 @@ The Worker serves the app and the publish API from one URL. **Install** it from 
 
 ## Optional: Google Drive storage
 
-A second, opt-in way to store scrawls — in the user's **own** Google Drive — alongside the R2 share
+A second, opt-in way to store scrawls — in the user's **own** Google Drive — alongside the KV share
 links. It uses the browser-side Google Identity Services token flow, so there's no server, no client
 secret, and no change to the Worker. Scope is `drive.file`: the app only ever sees files it created,
 and files stay user-owned and visible/shareable in Drive.
@@ -89,7 +89,7 @@ and files stay user-owned and visible/shareable in Drive.
 file remembers that file's id (and a save-after-share binds it too). On load — once Drive
 reconnects — the app stops referencing any file that's no longer active in your Drive: a file you've
 **trashed or removed** (trash counts — it's how you normally delete in Drive) has its share link
-deleted from R2 and dropped from the list, and if the open canvas was associated with that file the
+deleted from KV and dropped from the list, and if the open canvas was associated with that file the
 association is cleared too (so the app won't offer to "Update" a trashed file). The cleanup is *lazy*
 (it happens on your next visit, not the instant you delete), and only applies to shares tied to a
 Drive file: a scrawl shared without Drive has no binding and is still removed by hand from the **My

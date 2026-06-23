@@ -2,7 +2,7 @@ import { nanoid } from 'nanoid'
 import type { ScrawlDocument } from './model/types'
 
 // Optional Google Drive backend. Lets a user save/load their own scrawls to their
-// own Drive, alongside (not replacing) the anonymous R2 share links in api.ts.
+// own Drive, alongside (not replacing) the anonymous KV share links in api.ts.
 //
 // Auth is the browser-side Google Identity Services token flow — no client secret,
 // no server. Tokens are short-lived (~1h) and held in memory only, so "Connect"

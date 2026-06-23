@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { nanoid } from 'nanoid'
 
 interface Bindings {
-  SCRAWLS: R2Bucket
+  SCRAWLS: KVNamespace
   ASSETS: Fetcher
   PUBLISH_KEY: string
 }
@@ -25,9 +25,7 @@ app.post('/api/publish', async (c) => {
     return c.text('Invalid JSON', 400)
   }
   const id = nanoid(10)
-  await c.env.SCRAWLS.put(`w/${id}.json`, body, {
-    httpMetadata: { contentType: 'application/json' },
-  })
+  await c.env.SCRAWLS.put(id, body)
   return c.json({ id })
 })
 
@@ -46,9 +44,7 @@ app.put('/api/doc/:id', async (c) => {
   } catch {
     return c.text('Invalid JSON', 400)
   }
-  await c.env.SCRAWLS.put(`w/${id}.json`, body, {
-    httpMetadata: { contentType: 'application/json' },
-  })
+  await c.env.SCRAWLS.put(id, body)
   return c.json({ id })
 })
 
@@ -59,7 +55,7 @@ app.delete('/api/doc/:id', async (c) => {
   }
   const id = c.req.param('id')
   if (!ID_RE.test(id)) return c.text('Bad id', 400)
-  await c.env.SCRAWLS.delete(`w/${id}.json`)
+  await c.env.SCRAWLS.delete(id)
   return c.body(null, 204)
 })
 
@@ -67,9 +63,9 @@ app.delete('/api/doc/:id', async (c) => {
 app.get('/api/doc/:id', async (c) => {
   const id = c.req.param('id')
   if (!ID_RE.test(id)) return c.text('Bad id', 400)
-  const obj = await c.env.SCRAWLS.get(`w/${id}.json`)
-  if (!obj) return c.text('Not found', 404)
-  return new Response(obj.body, {
+  const body = await c.env.SCRAWLS.get(id)
+  if (body === null) return c.text('Not found', 404)
+  return new Response(body, {
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'public, max-age=60',

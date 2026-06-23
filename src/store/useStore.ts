@@ -80,7 +80,7 @@ interface StoreState {
   /**
    * The Google Drive file the current canvas is saved to, if any. Lets re-saving
    * overwrite the same file in place. Cleared when the canvas becomes a different
-   * document (New / Import). Independent of currentShare (R2 share links).
+   * document (New / Import). Independent of currentShare (KV share links).
    */
   driveFile: DriveFileRef | null
   /**
