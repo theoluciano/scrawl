@@ -1,0 +1,16 @@
+name = "scrawl"
+main = "worker/index.ts"
+compatibility_date = "2025-06-01"
+
+# Serves the built SPA and provides SPA-style fallback (index.html) for client routes like /w/:id.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# Object storage for published scrawl documents.
+[[r2_buckets]]
+binding = "SCRAWLS"
+bucket_name = "scrawl"
+
+# PUBLISH_KEY is provided via .dev.vars (local) and `wrangler secret put PUBLISH_KEY` (prod).
