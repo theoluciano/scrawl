@@ -1,45 +1,80 @@
 # Scrawl
 
-A minimal, focused wireframing tool — drag low-fi UI elements onto artboards to mock up screens,
-then **Publish** to a public, login-free share link. A web app (installable as a PWA), built on
+A minimal, focused wireframing tool — arm a tool, drop low-fi UI elements onto artboards to mock up
+screens, then **Share** to a public, login-free link. A web app (installable as a PWA), built on
 **react-konva** (MIT, no watermark, no fee) with a Cloudflare Worker + KV for sharing.
 
 ## What it does
 
-- **Infinite canvas** with pan (drag empty space) / zoom (⌘-scroll or the zoom controls).
-- **Element palette**: artboards (mobile / desktop / browser), basics (box / text / image),
-  form controls (button, input, checkbox, radio, dropdown, toggle), and containers (card, modal).
-  Double-click an element to edit its label.
-- **Editing**: multi-select (shift-click), drag with **snapping + alignment guides**, resize handles,
-  **undo/redo** (⌘Z / ⌘⇧Z), delete (⌫).
-- **Local autosave** to the browser (localStorage) — your work survives reloads.
-- **Export** the canvas as JSON (re-importable) or PNG.
-- **Publish** → uploads the document and copies a public read-only URL (`/w/<id>`) anyone can open.
+- **Infinite canvas** with pan (drag empty space) / zoom (⌘-scroll or the zoom controls), plus
+  **fit-to-content**.
+- **Tool-based placement** from the floating toolbar: pick a tool, then click (default size) or
+  drag (custom size) on the canvas to place it. Hold ⇧ or ⌥ while placing to keep the tool armed
+  for repeated drops.
+- **Elements**:
+  - **Artboards** — mobile / desktop / browser, drawn with realistic device chrome you can toggle
+    off per board.
+  - **Shapes** — box, circle, triangle, diamond (in a flyout).
+  - **Basics** — text, image.
+  - **Form controls** — button, input, text area, checkbox, radio, dropdown, toggle.
+  - **Icons** — a searchable Lucide icon library (type to filter, click to arm).
+  - Double-click an element to edit its label; text elements drop straight into editing on place.
+- **Editing**: multi-select (shift-click or marquee drag), drag with **snapping + alignment
+  guides**, resize handles, **group / ungroup** (⌘G / ⌘⇧G), **z-order** reordering (`]` / `[`),
+  **duplicate** (⌘D, with smart repeat-spacing armed by an ⌥-drag), per-element **color** swatches,
+  **t-shirt font sizes** for text, toggle on/off, and **undo/redo** (⌘Z / ⌘⇧Z, 100 steps).
+- **Contextual selection menu** floats above the current selection with the actions that apply to
+  it (frame toggle, font size, color, group/ungroup, duplicate, delete).
+- **Local autosave** to the browser (localStorage) — the document, your shared-link list, and Drive
+  settings survive reloads.
+- **Import / Export** via the File menu: export the canvas as JSON (re-importable) or PNG.
+- **Share** → uploads the document and copies a public read-only URL (`/w/<id>`) anyone can open.
+  Re-sharing the same canvas **updates the existing link** in place. Past links live in **My shared
+  scrawls**, where you can reopen, copy, or delete them.
 - **Google Drive** (optional) → save/reopen scrawls in your own Drive; off unless a Google client id
   is configured (see below). When a shared scrawl is also saved to Drive, its share link is **bound
   to that Drive file**: delete the file from your Drive and the share link is retired automatically
   the next time you open the app with Drive connected — so you don't have to delete it in two places.
+
+## Keyboard shortcuts
+
+| Key | Action | Key | Action |
+| --- | --- | --- | --- |
+| `V` | Select tool | `⌘Z` / `⌘⇧Z` | Undo / redo |
+| `B` | Box / shapes | `⌘D` | Duplicate |
+| `T` | Text | `⌘G` / `⌘⇧G` | Group / ungroup |
+| `I` | Image | `]` / `[` | Bring forward / send back |
+| `Esc` | Clear tool or selection | `⌫` | Delete selection |
 
 ## Project layout
 
 ```
 src/
   model/
-    types.ts          # WFDocument / Artboard / WFElement / Camera
-    palette.ts        # the element + artboard palette specs
+    types.ts          # ScrawlDocument / Artboard / ScrawlElement / Camera (schemaVersion 2)
+    palette.ts        # frame, shape, and element palette specs + device-chrome insets
     document.ts       # new doc, content-bounds helpers
   store/
-    useStore.ts       # Zustand store: doc, selection, camera, undo/redo, localStorage persist
+    useStore.ts       # Zustand store: doc, selection, camera, tools, undo/redo, recents, localStorage persist
   canvas/
-    Canvas.tsx        # interactive Konva stage: pan/zoom, select, drag+snap, transform, keys
+    Canvas.tsx        # interactive Konva stage: pan/zoom, marquee, place, drag+snap, transform, keys
     shapes.tsx        # Konva renderers per element kind + artboards (shared with viewer)
     snapping.ts       # edge/center snapping
+    icons.ts          # Lucide icon registry + search used by the icon tool and renderer
+    color.ts          # grayscale swatch palette
     LabelEditor.tsx   # HTML overlay for editing labels
     constants.ts, stageHandle.ts
-  editor/Editor.tsx   # sidebar (title, actions, palette) + canvas + zoom controls
+  editor/
+    Editor.tsx        # composes the canvas + top bar + toolbar + menus; publish/import/export logic
+    TopBar.tsx        # wordmark, title, File menu, My shared scrawls, Drive menu, Share button
+    Toolbar.tsx       # floating tool palette (select, artboards, shapes, form controls, icons)
+    SelectionMenu.tsx # contextual menu anchored above the current selection
+    DriveMenu.tsx     # optional Google Drive panel (connect, save, reopen)
+    Editor.css
   viewer/Viewer.tsx   # read-only render of a published doc (fit, pan/zoom to look around)
-  editor/DriveMenu.tsx # optional Google Drive panel (connect, save, reopen)
-  api.ts              # publish / fetch client (KV share links)
+  App.tsx             # routes: / (editor) and /w/:id (viewer)
+  ErrorBoundary.tsx   # top-level crash guard
+  api.ts              # publish / update / unpublish / fetch client (KV share links)
   drive.ts            # optional Google Drive client (browser OAuth, drive.file scope)
 worker/index.ts       # Cloudflare Worker (Hono): /api/publish, /api/doc/:id, serves the SPA
 wrangler.toml         # Worker config: KV namespace + static assets + SPA fallback
@@ -64,7 +99,7 @@ npm run build        # type-check + build the SPA into dist/
 npm run worker:dev   # serves SPA + API + simulated KV at http://localhost:8787
 ```
 
-Open http://localhost:8787 — drop elements, then **Publish** and open the returned `/w/<id>` link.
+Open http://localhost:8787 — drop elements, then **Share** and open the returned `/w/<id>` link.
 
 ## Deploy (Cloudflare, free tier)
 
@@ -112,14 +147,17 @@ The **cloud icon** in the top bar appears only when `VITE_GOOGLE_CLIENT_ID` is s
 connect, then *Save to Drive* / reopen saved scrawls. The **Folder** field controls where new
 scrawls land — a `/`-separated path the app find-or-creates (e.g. `Wireframes/Scrawl`), or blank for
 My Drive root. Because the scope is `drive.file`, these are always folders the app created, not
-pre-existing Drive folders; it applies to new saves, while updates stay where the file already is. Tokens live in memory and last ~1 hour, but
-once a user has connected once the app silently re-acquires a token on load (no consent screen, no
-click) as long as their Google session is alive — so reconnecting is invisible in normal use.
-Explicitly disconnecting turns that off until they connect again. There's no refresh token (that
-would require a server + client secret), which is the only reason a manual Connect can ever recur.
+pre-existing Drive folders; it applies to new saves, while updates stay where the file already is.
+Tokens live in memory and last ~1 hour, but once a user has connected once the app silently
+re-acquires a token on load (no consent screen, no click) as long as their Google session is alive —
+so reconnecting is invisible in normal use. Explicitly disconnecting turns that off until they
+connect again. There's no refresh token (that would require a server + client secret), which is the
+only reason a manual Connect can ever recur.
 
 ## Notes
 
 - The publish key is shipped in the client bundle — enough to stop random writes for a personal tool.
   Rotate the Worker secret if it's ever abused; real multi-user auth is out of scope.
 - The canvas is plain react-konva (MIT) — no watermark, no license key, no fee.
+</content>
+</invoke>
