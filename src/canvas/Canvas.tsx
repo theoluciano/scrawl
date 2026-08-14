@@ -1,7 +1,7 @@
 import Konva from 'konva'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Group, Layer, Line, Rect, Stage, Transformer } from 'react-konva'
-import { useStore } from '../store/useStore'
+import { useStore, type ActiveTool } from '../store/useStore'
 import { ELEMENT_GROUPS, PEN_SPEC, SHAPE_SPECS } from '../model/palette'
 import { ArtboardShapes, ElementShapes } from './shapes'
 import { snapBounds } from './snapping'
@@ -16,6 +16,15 @@ const TOOL_SHORTCUTS: Record<string, string> = { b: 'box', t: 'text', i: 'image'
 
 /** Padding (world px) added around a freehand stroke's box so it isn't visually clipped. */
 const DRAW_PAD = 4
+
+/** True when the given tool is the freehand pen. */
+const isPenTool = (t: ActiveTool | null) => t?.type === 'element' && t.spec.kind === 'drawing'
+
+/** Drop any selection left over from a modifier-suspend, skipping the no-op case. */
+function clearPenSelection() {
+  const s = useStore.getState()
+  if (s.selectedIds.length) s.setSelection([])
+}
 
 /** Kinds whose label is rendered (and therefore editable via double-click). */
 const LABELED_KINDS = new Set(['text', 'input', 'textarea', 'button', 'checkbox', 'radio', 'dropdown'])
@@ -48,6 +57,9 @@ export function Canvas() {
   )
   // In-progress freehand pen stroke: a flat [x0,y0,x1,y1,…] list in world space.
   const [drawing, setDrawing] = useState<number[] | null>(null)
+  // True while ⌘ (Ctrl on Windows/Linux) is held with the pen armed — the canvas
+  // behaves like the select tool until the key is released.
+  const [penSuspended, setPenSuspended] = useState(false)
   /** Selection to fall back to when a marquee resolves (shift = add to existing). */
   const marqueeRef = useRef<{ additive: boolean; startSel: string[] } | null>(null)
 
@@ -96,6 +108,9 @@ export function Canvas() {
     boundsRef.current = boundsById
   }, [boundsById])
   const editingEl = editingId ? doc.elements.find((e) => e.id === editingId) ?? null : null
+
+  // The tool the canvas should honor this render: null while ⌘/Ctrl suspends the pen.
+  const armedTool = isPenTool(activeTool) && penSuspended ? null : activeTool
 
   /** Ids of every element sharing the given element's group, or null if it's ungrouped. */
   function groupMatesOf(id: string): string[] | null {
@@ -188,6 +203,39 @@ export function Canvas() {
     return () => window.removeEventListener('keydown', onKey)
   }, [undo, redo, deleteSelected, duplicateSelected, reorderSelected, group, ungroup, setSelection, endEditing, setActiveTool])
 
+  // Hold ⌘ or Ctrl (the app treats them interchangeably) while the pen is armed to
+  // temporarily get the select tool; releasing the key returns to the pen and drops
+  // any selection so sketching resumes without a bounding box on screen.
+  useEffect(() => {
+    const isMod = (e: KeyboardEvent) => e.key === 'Meta' || e.key === 'Control'
+    const onDown = (e: KeyboardEvent) => {
+      if (!e.repeat && isMod(e) && isPenTool(useStore.getState().activeTool)) {
+        setPenSuspended(true)
+      }
+    }
+    const onUp = (e: KeyboardEvent) => {
+      if (!isMod(e)) return
+      // Mid-gesture the release waits for the gesture's end (maybeReleasePen) —
+      // un-suspending here would flip draggable off and make Konva abort the drag.
+      if (dragStart.current || marqueeRef.current) return
+      setPenSuspended(false)
+      if (isPenTool(useStore.getState().activeTool)) clearPenSelection()
+    }
+    // Keyup never fires if focus leaves the window while the key is down.
+    const onBlur = () => {
+      setPenSuspended(false)
+      if (isPenTool(useStore.getState().activeTool)) clearPenSelection()
+    }
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
   function onWheel(e: Konva.KonvaEventObject<WheelEvent>) {
     e.evt.preventDefault()
     const stage = stageRef.current
@@ -218,13 +266,21 @@ export function Canvas() {
     return { x: (p.x - camera.x) / camera.zoom, y: (p.y - camera.y) / camera.zoom }
   }
 
+  /** Finish a modifier release that arrived mid-gesture: back to the pen, selection dropped. */
+  function maybeReleasePen(evt: MouseEvent) {
+    if (penSuspended && !evt.metaKey && !evt.ctrlKey) {
+      setPenSuspended(false)
+      clearPenSelection()
+    }
+  }
+
   function onStageMouseDown(e: Konva.KonvaEventObject<MouseEvent>) {
-    if (activeTool) {
+    if (armedTool) {
       const pointer = stageRef.current?.getPointerPosition()
       if (!pointer) return
       const w = toWorld(pointer)
       // The pen draws a freehand path instead of dragging out a placement box.
-      if (activeTool.type === 'element' && activeTool.spec.kind === 'drawing') {
+      if (isPenTool(armedTool)) {
         setDrawing([w.x, w.y])
         return
       }
@@ -276,8 +332,7 @@ export function Canvas() {
           const norm = pts.map((v, i) =>
             Math.round((((i % 2 === 0 ? v - x : v - y) / (i % 2 === 0 ? w : h))) * 1000) / 1000,
           )
-          // Hold shift/alt to disarm the pen after this stroke; otherwise it stays armed.
-          placeDrawing({ x, y, w, h }, norm, !(e.evt.shiftKey || e.evt.altKey))
+          placeDrawing({ x, y, w, h }, norm)
         }
       }
       return
@@ -314,6 +369,7 @@ export function Canvas() {
       if (movedPx < CLICK_DRAG_THRESHOLD) {
         // A plain click on empty canvas clears selection (shift keeps it).
         setSelection(base)
+        maybeReleasePen(e.evt)
         return
       }
       const rx1 = Math.min(m.x0, m.x1)
@@ -338,6 +394,7 @@ export function Canvas() {
         ...doc.artboards.filter(contains).map((a) => a.id),
       ]
       setSelection(additive ? [...new Set([...base, ...hits])] : hits)
+      maybeReleasePen(e.evt)
     }
   }
 
@@ -452,6 +509,7 @@ export function Canvas() {
       setDuplicateOffset(rdx || rdy ? { dx: rdx, dy: rdy } : null)
     }
     dragStart.current = null
+    maybeReleasePen(_e.evt)
   }
 
   // Snapshot the starting box of every node so the first resize frame has a base to
@@ -524,7 +582,7 @@ export function Canvas() {
     position: 'absolute',
     inset: 0,
     background: '#fafafa',
-    cursor: activeTool ? 'crosshair' : undefined,
+    cursor: armedTool ? 'crosshair' : undefined,
     ...(dotSpacing > 9
       ? {
           backgroundImage: 'radial-gradient(circle, #d7d7dc 1px, transparent 1.1px)',
@@ -556,8 +614,8 @@ export function Canvas() {
               ref={setRef(ab.id)}
               x={ab.x}
               y={ab.y}
-              draggable={!activeTool}
-              listening={!activeTool}
+              draggable={!armedTool}
+              listening={!armedTool}
               onClick={(e) => onNodeClick(e, ab.id)}
               onDragStart={(e) => onNodeDragStart(e, ab.id)}
               onDragMove={(e) => onNodeDragMove(e, ab.id)}
@@ -573,8 +631,8 @@ export function Canvas() {
               ref={setRef(el.id)}
               x={el.x}
               y={el.y}
-              draggable={!activeTool}
-              listening={!activeTool}
+              draggable={!armedTool}
+              listening={!armedTool}
               onClick={(e) => onNodeClick(e, el.id)}
               onDblClick={() => {
                 // First double-click on a group drills into the member; only once it's

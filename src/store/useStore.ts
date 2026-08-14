@@ -111,13 +111,12 @@ interface StoreState {
   placeAt: (bounds: { x: number; y: number; w: number; h: number }, keepTool?: boolean) => void
   /**
    * Commit a freehand pen stroke as a 'drawing' element. `bounds` is the stroke's
-   * world-space box and `points` its path normalized to that box. Keeps the pen
-   * armed unless keepTool is false, so consecutive strokes don't re-arm the tool.
+   * world-space box and `points` its path normalized to that box. The stroke is not
+   * selected and the pen stays armed, so consecutive strokes flow uninterrupted.
    */
   placeDrawing: (
     bounds: { x: number; y: number; w: number; h: number },
     points: number[],
-    keepTool?: boolean,
   ) => void
   updateNodes: (patches: { id: string; patch: NodePatch }[]) => void
   deleteSelected: () => void
@@ -265,7 +264,7 @@ export const useStore = create<StoreState>()(
         }
       },
 
-      placeDrawing: (b, points, keepTool = true) => {
+      placeDrawing: (b, points) => {
         const tool = get().activeTool
         if (!tool || tool.type !== 'element') return
         const el: ScrawlElement = {
@@ -282,10 +281,10 @@ export const useStore = create<StoreState>()(
           past: [...s.past, s.doc].slice(-HISTORY_LIMIT),
           future: [],
           doc: { ...s.doc, updatedAt: now(), elements: [...s.doc.elements, el] },
-          selectedIds: [el.id],
+          // Deliberately unselected: a bounding box after every stroke interrupts sketching.
+          selectedIds: [],
           duplicateOffset: null,
           editingId: null,
-          activeTool: keepTool ? s.activeTool : null,
         }))
       },
 
