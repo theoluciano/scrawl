@@ -62,6 +62,11 @@ interface StoreState {
   camera: Camera
   viewport: { w: number; h: number }
   activeTool: ActiveTool | null
+  /**
+   * True while ⌘/Ctrl is held with the pen armed: the canvas temporarily behaves
+   * like the select tool, and the toolbar highlights Select instead of the pen.
+   */
+  toolSuspended: boolean
   /** True while a node is being dragged or resized (hides selection-anchored UI). */
   interacting: boolean
   /**
@@ -101,6 +106,7 @@ interface StoreState {
   setViewport: (w: number, h: number) => void
   setCamera: (c: Camera) => void
   setActiveTool: (tool: ActiveTool | null) => void
+  setToolSuspended: (suspended: boolean) => void
   setInteracting: (interacting: boolean) => void
 
   pushHistory: () => void
@@ -171,6 +177,7 @@ export const useStore = create<StoreState>()(
       camera: { x: 0, y: 0, zoom: 1 },
       viewport: { w: 0, h: 0 },
       activeTool: null,
+      toolSuspended: false,
       interacting: false,
       duplicateOffset: null,
       recents: [],
@@ -183,7 +190,11 @@ export const useStore = create<StoreState>()(
 
       setViewport: (w, h) => set({ viewport: { w, h } }),
       setCamera: (camera) => set({ camera }),
-      setActiveTool: (activeTool) => set({ activeTool }),
+      setActiveTool: (activeTool) => set({ activeTool, toolSuspended: false }),
+      setToolSuspended: (toolSuspended) => {
+        // Skip no-op writes: modifier keyups fire far more often than suspends.
+        if (get().toolSuspended !== toolSuspended) set({ toolSuspended })
+      },
       setInteracting: (interacting) => set({ interacting }),
 
       pushHistory: () =>

@@ -57,9 +57,6 @@ export function Canvas() {
   )
   // In-progress freehand pen stroke: a flat [x0,y0,x1,y1,…] list in world space.
   const [drawing, setDrawing] = useState<number[] | null>(null)
-  // True while ⌘ (Ctrl on Windows/Linux) is held with the pen armed — the canvas
-  // behaves like the select tool until the key is released.
-  const [penSuspended, setPenSuspended] = useState(false)
   /** Selection to fall back to when a marquee resolves (shift = add to existing). */
   const marqueeRef = useRef<{ additive: boolean; startSel: string[] } | null>(null)
 
@@ -68,10 +65,12 @@ export function Canvas() {
   const camera = useStore((s) => s.camera)
   const editingId = useStore((s) => s.editingId)
   const activeTool = useStore((s) => s.activeTool)
+  const toolSuspended = useStore((s) => s.toolSuspended)
   const {
     setViewport,
     setCamera,
     setActiveTool,
+    setToolSuspended,
     setInteracting,
     placeAt,
     placeDrawing,
@@ -110,7 +109,7 @@ export function Canvas() {
   const editingEl = editingId ? doc.elements.find((e) => e.id === editingId) ?? null : null
 
   // The tool the canvas should honor this render: null while ⌘/Ctrl suspends the pen.
-  const armedTool = isPenTool(activeTool) && penSuspended ? null : activeTool
+  const armedTool = isPenTool(activeTool) && toolSuspended ? null : activeTool
 
   /** Ids of every element sharing the given element's group, or null if it's ungrouped. */
   function groupMatesOf(id: string): string[] | null {
@@ -210,7 +209,7 @@ export function Canvas() {
     const isMod = (e: KeyboardEvent) => e.key === 'Meta' || e.key === 'Control'
     const onDown = (e: KeyboardEvent) => {
       if (!e.repeat && isMod(e) && isPenTool(useStore.getState().activeTool)) {
-        setPenSuspended(true)
+        setToolSuspended(true)
       }
     }
     const onUp = (e: KeyboardEvent) => {
@@ -218,12 +217,12 @@ export function Canvas() {
       // Mid-gesture the release waits for the gesture's end (maybeReleasePen) —
       // un-suspending here would flip draggable off and make Konva abort the drag.
       if (dragStart.current || marqueeRef.current) return
-      setPenSuspended(false)
+      setToolSuspended(false)
       if (isPenTool(useStore.getState().activeTool)) clearPenSelection()
     }
     // Keyup never fires if focus leaves the window while the key is down.
     const onBlur = () => {
-      setPenSuspended(false)
+      setToolSuspended(false)
       if (isPenTool(useStore.getState().activeTool)) clearPenSelection()
     }
     window.addEventListener('keydown', onDown)
@@ -234,7 +233,7 @@ export function Canvas() {
       window.removeEventListener('keyup', onUp)
       window.removeEventListener('blur', onBlur)
     }
-  }, [])
+  }, [setToolSuspended])
 
   function onWheel(e: Konva.KonvaEventObject<WheelEvent>) {
     e.evt.preventDefault()
@@ -268,8 +267,8 @@ export function Canvas() {
 
   /** Finish a modifier release that arrived mid-gesture: back to the pen, selection dropped. */
   function maybeReleasePen(evt: MouseEvent) {
-    if (penSuspended && !evt.metaKey && !evt.ctrlKey) {
-      setPenSuspended(false)
+    if (toolSuspended && !evt.metaKey && !evt.ctrlKey) {
+      setToolSuspended(false)
       clearPenSelection()
     }
   }

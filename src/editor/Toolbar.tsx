@@ -60,6 +60,7 @@ const ELEMENT_SHORTCUTS: Partial<Record<WFKind, string>> = { box: 'B', text: 'T'
 
 export function Toolbar() {
   const activeTool = useStore((s) => s.activeTool)
+  const toolSuspended = useStore((s) => s.toolSuspended)
   const { setActiveTool } = useStore.getState()
   const [framesOpen, setFramesOpen] = useState(false)
   const [shapesOpen, setShapesOpen] = useState(false)
@@ -101,7 +102,7 @@ export function Toolbar() {
   return (
     <div className="toolbar panel">
       <button
-        className={`tool-btn ${!activeTool ? 'active' : ''}`}
+        className={`tool-btn ${!activeTool || toolSuspended ? 'active' : ''}`}
         data-tip="Select (V)"
         onClick={() => setActiveTool(null)}
         aria-label="Select"
@@ -110,7 +111,7 @@ export function Toolbar() {
       </button>
 
       <button
-        className={`tool-btn ${activeKind === 'drawing' ? 'active' : ''}`}
+        className={`tool-btn ${activeKind === 'drawing' && !toolSuspended ? 'active' : ''}`}
         data-tip="Pen (P)"
         onClick={() =>
           setActiveTool(activeKind === 'drawing' ? null : { type: 'element', spec: PEN_SPEC })
