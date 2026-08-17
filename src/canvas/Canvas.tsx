@@ -59,6 +59,20 @@ export function Canvas() {
   const [drawing, setDrawing] = useState<number[] | null>(null)
   /** Selection to fall back to when a marquee resolves (shift = add to existing). */
   const marqueeRef = useRef<{ additive: boolean; startSel: string[] } | null>(null)
+  // Hold-Space pan mode: while true, click-drag moves the camera instead of
+  // placing/drawing/marqueeing, and nodes stop listening so drags can't grab them.
+  const [spacePan, setSpacePan] = useState(false)
+  /** True while a space-pan drag is in flight (drives the grabbing cursor). */
+  const [panning, setPanning] = useState(false)
+  /** Screen-space anchor + camera at pan mousedown; releasePending defers the space
+   *  keyup until mouseup so the gesture isn't cut off mid-drag. */
+  const panRef = useRef<{
+    px: number
+    py: number
+    camX: number
+    camY: number
+    releasePending: boolean
+  } | null>(null)
 
   const doc = useStore((s) => s.doc)
   const selectedIds = useStore((s) => s.selectedIds)
@@ -235,6 +249,46 @@ export function Canvas() {
     }
   }, [setToolSuspended])
 
+  // Hold Space to temporarily pan; takes precedence over the armed tool and the
+  // ⌘/Ctrl select-suspend while held.
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      // Space would otherwise scroll the page or re-fire a just-clicked toolbar button.
+      e.preventDefault()
+      if (tag === 'BUTTON') target?.blur()
+      // Mid element-drag: flipping draggable off would make Konva abort the drag.
+      if (dragStart.current) return
+      setSpacePan(true)
+    }
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return
+      // Mid-pan the release waits for mouseup (onStageMouseUp) so the drag finishes.
+      if (panRef.current) {
+        panRef.current.releasePending = true
+        return
+      }
+      setSpacePan(false)
+    }
+    // Keyup never fires if focus leaves the window while the key is down.
+    const onBlur = () => {
+      panRef.current = null
+      setPanning(false)
+      setSpacePan(false)
+    }
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
   function onWheel(e: Konva.KonvaEventObject<WheelEvent>) {
     e.evt.preventDefault()
     const stage = stageRef.current
@@ -274,6 +328,19 @@ export function Canvas() {
   }
 
   function onStageMouseDown(e: Konva.KonvaEventObject<MouseEvent>) {
+    if (spacePan) {
+      const pointer = stageRef.current?.getPointerPosition()
+      if (!pointer) return
+      panRef.current = {
+        px: pointer.x,
+        py: pointer.y,
+        camX: camera.x,
+        camY: camera.y,
+        releasePending: false,
+      }
+      setPanning(true)
+      return
+    }
     if (armedTool) {
       const pointer = stageRef.current?.getPointerPosition()
       if (!pointer) return
@@ -304,6 +371,15 @@ export function Canvas() {
   function onStageMouseMove() {
     const pointer = stageRef.current?.getPointerPosition()
     if (!pointer) return
+    const pan = panRef.current
+    if (pan) {
+      setCamera({
+        x: pan.camX + (pointer.x - pan.px),
+        y: pan.camY + (pointer.y - pan.py),
+        zoom: camera.zoom,
+      })
+      return
+    }
     const w = toWorld(pointer)
     if (drawing) setDrawing([...drawing, w.x, w.y])
     else if (placing) setPlacing({ ...placing, x1: w.x, y1: w.y })
@@ -311,6 +387,13 @@ export function Canvas() {
   }
 
   function onStageMouseUp(e: Konva.KonvaEventObject<MouseEvent>) {
+    const pan = panRef.current
+    if (pan) {
+      panRef.current = null
+      setPanning(false)
+      if (pan.releasePending) setSpacePan(false)
+      return
+    }
     if (drawing) {
       const pts = drawing
       setDrawing(null)
@@ -581,7 +664,7 @@ export function Canvas() {
     position: 'absolute',
     inset: 0,
     background: '#fafafa',
-    cursor: armedTool ? 'crosshair' : undefined,
+    cursor: spacePan ? (panning ? 'grabbing' : 'grab') : armedTool ? 'crosshair' : undefined,
     ...(dotSpacing > 9
       ? {
           backgroundImage: 'radial-gradient(circle, #d7d7dc 1px, transparent 1.1px)',
@@ -613,8 +696,8 @@ export function Canvas() {
               ref={setRef(ab.id)}
               x={ab.x}
               y={ab.y}
-              draggable={!armedTool}
-              listening={!armedTool}
+              draggable={!armedTool && !spacePan}
+              listening={!armedTool && !spacePan}
               onClick={(e) => onNodeClick(e, ab.id)}
               onDragStart={(e) => onNodeDragStart(e, ab.id)}
               onDragMove={(e) => onNodeDragMove(e, ab.id)}
@@ -630,8 +713,8 @@ export function Canvas() {
               ref={setRef(el.id)}
               x={el.x}
               y={el.y}
-              draggable={!armedTool}
-              listening={!armedTool}
+              draggable={!armedTool && !spacePan}
+              listening={!armedTool && !spacePan}
               onClick={(e) => onNodeClick(e, el.id)}
               onDblClick={() => {
                 // First double-click on a group drills into the member; only once it's
@@ -700,6 +783,7 @@ export function Canvas() {
 
           <Transformer
             ref={trRef}
+            listening={!spacePan}
             rotateEnabled={false}
             flipEnabled={false}
             keepRatio={false}

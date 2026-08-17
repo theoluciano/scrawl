@@ -44,7 +44,8 @@ screens, then **Share** to a public, login-free link. A web app (installable as 
 | `B` | Box / shapes | `⌘D` | Duplicate |
 | `T` | Text | `⌘G` / `⌘⇧G` | Group / ungroup |
 | `I` | Image | `]` / `[` | Bring forward / send back |
-| `Esc` | Clear tool or selection | `⌫` | Delete selection |
+| `P` | Pen | `⌫` | Delete selection |
+| `Esc` | Clear tool or selection | hold `Space` | Pan (drag the canvas) |
 
 ## Project layout
 
