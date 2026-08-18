@@ -21,6 +21,45 @@ import {
 } from './constants'
 
 /**
+ * Konva can only draw an already-decoded HTMLImageElement, so the two things this
+ * canvas draws as bitmaps — rasterized lucide icons and pasted screenshots — both
+ * decode through here. Each distinct key decodes once and is then shared by every
+ * element using it; `toSrc` runs only on a cache miss, since rasterizing an icon
+ * isn't free. Returns undefined until the decode lands, so callers can show a
+ * placeholder meanwhile.
+ *
+ * Caches are never evicted: their entries are bounded by what the open document
+ * references, and dropping one that's still on canvas would only re-decode it.
+ */
+function useDecodedImage(
+  cache: Map<string, HTMLImageElement>,
+  key: string | undefined,
+  toSrc: (key: string) => string | undefined,
+): HTMLImageElement | undefined {
+  // The decoded image lives in the cache; this counter only forces the re-render that
+  // a finished decode needs, so the lookup below always matches the current key.
+  const [, onDecoded] = useState(0)
+
+  useEffect(() => {
+    if (!key || cache.has(key)) return
+    const src = toSrc(key)
+    if (!src) return
+    let live = true
+    const image = new window.Image()
+    image.onload = () => {
+      cache.set(key, image)
+      if (live) onDecoded((n) => n + 1)
+    }
+    image.src = src
+    return () => {
+      live = false
+    }
+  }, [cache, key, toSrc])
+
+  return key ? cache.get(key) : undefined
+}
+
+/**
  * Icon elements draw the lucide SVG rasterized to an HTMLImageElement so they
  * render on the Konva canvas (and survive PNG export). Rendered large and
  * scaled down so icons stay crisp when zoomed in.
@@ -28,10 +67,22 @@ import {
 const ICON_RASTER_SIZE = 512
 const iconImageCache = new Map<string, HTMLImageElement>()
 
+/** Rasterize an icon cache key ("name::color") to an SVG data URL. */
+function iconSrc(key: string): string | undefined {
+  const [name, color] = key.split('::')
+  const IconComp = ICON_MAP[name]
+  if (!IconComp) return undefined
+  const svg = renderToStaticMarkup(createElement(IconComp, { size: ICON_RASTER_SIZE, color }))
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+}
+
+/** Pasted bitmaps are their own source: the element stores the data URL to decode. */
+const bitmapCache = new Map<string, HTMLImageElement>()
+const identity = (key: string) => key
+
 /**
- * Rasterizes a lucide icon to an HTMLImageElement and draws it on the Konva
- * canvas at (x, y). Returns null while the SVG rasterizes (first use of each
- * name/color only); pass a placeholder when something must show meanwhile.
+ * Draws a lucide icon on the Konva canvas at (x, y). Renders the placeholder while
+ * the SVG rasterizes (first use of each name/color only).
  */
 function RasterIcon({
   name,
@@ -50,24 +101,7 @@ function RasterIcon({
   height: number
   placeholder?: ReactNode
 }) {
-  const cacheKey = `${name}::${color}`
-  const [img, setImg] = useState(() => iconImageCache.get(cacheKey))
-
-  useEffect(() => {
-    if (iconImageCache.has(cacheKey)) return
-    const IconComp = ICON_MAP[name]
-    if (!IconComp) return
-    const svg = renderToStaticMarkup(
-      createElement(IconComp, { size: ICON_RASTER_SIZE, color }),
-    )
-    const image = new window.Image()
-    image.onload = () => {
-      iconImageCache.set(cacheKey, image)
-      setImg(image)
-    }
-    image.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
-  }, [cacheKey, name, color])
-
+  const img = useDecodedImage(iconImageCache, `${name}::${color}`, iconSrc)
   if (!img) return <>{placeholder}</>
   return <KImage image={img} x={x} y={y} width={width} height={height} />
 }
@@ -85,6 +119,32 @@ function IconShape({ el }: { el: ScrawlElement }) {
 }
 
 /**
+ * An 'image' element: the pasted bitmap when it has one, else the low-fi crossed-box
+ * placeholder — which also stands in for the frame or two a bitmap takes to decode.
+ */
+function ImageShape({ el, fill, stroke }: { el: ScrawlElement; fill: string; stroke: string }) {
+  const { w, h } = el
+  const img = useDecodedImage(bitmapCache, el.src, identity)
+
+  if (!img) {
+    return (
+      <>
+        <Rect width={w} height={h} cornerRadius={4} stroke={stroke} strokeWidth={1} fill={fill} />
+        <Line points={[0, 0, w, h]} stroke={stroke} strokeWidth={1} />
+        <Line points={[w, 0, 0, h]} stroke={stroke} strokeWidth={1} />
+      </>
+    )
+  }
+  return (
+    <>
+      <KImage image={img} width={w} height={h} cornerRadius={4} />
+      {/* Hairline over the bitmap so a screenshot with pale edges still reads as a box. */}
+      <Rect width={w} height={h} cornerRadius={4} stroke={BORDER} strokeWidth={1} />
+    </>
+  )
+}
+
+/**
  * Pure visuals for a scrawl element, drawn relative to (0,0). Shared by editor + viewer.
  * hideLabel suppresses the label text while the HTML label editor overlays the node.
  */
@@ -93,7 +153,7 @@ export function ElementShapes({ el, hideLabel = false }: { el: ScrawlElement; hi
   const on = el.on ?? false
   const color = el.color
 
-  // box/circle/triangle/diamond/image share the same fill+stroke override behavior.
+  // box/circle/triangle/diamond and the image placeholder share the same fill+stroke override.
   const shapeFill = color ?? FILL_SOFT
   const shapeStroke = color ? darken(color) : BORDER
 
@@ -173,13 +233,7 @@ export function ElementShapes({ el, hideLabel = false }: { el: ScrawlElement; hi
       )
 
     case 'image':
-      return (
-        <>
-          <Rect width={w} height={h} cornerRadius={4} stroke={shapeStroke} strokeWidth={1} fill={shapeFill} />
-          <Line points={[0, 0, w, h]} stroke={shapeStroke} strokeWidth={1} />
-          <Line points={[w, 0, 0, h]} stroke={shapeStroke} strokeWidth={1} />
-        </>
-      )
+      return <ImageShape el={el} fill={shapeFill} stroke={shapeStroke} />
 
     case 'button': {
       const btnFill = color ?? ACCENT

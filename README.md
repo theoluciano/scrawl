@@ -15,7 +15,8 @@ screens, then **Share** to a public, login-free link. A web app (installable as 
   - **Artboards** — mobile / desktop / browser, drawn with realistic device chrome you can toggle
     off per board.
   - **Shapes** — box, circle, triangle, diamond (in a flyout).
-  - **Basics** — text, image.
+  - **Basics** — text, image. **Paste a screenshot** (⌘V) to drop the bitmap itself on the
+    canvas at your cursor — it then moves, resizes, groups, and exports like any other element.
   - **Form controls** — button, input, text area, checkbox, radio, dropdown, toggle.
   - **Icons** — a searchable Lucide icon library (type to filter, click to arm).
   - Double-click an element to edit its label; text elements drop straight into editing on place.
@@ -26,7 +27,9 @@ screens, then **Share** to a public, login-free link. A web app (installable as 
 - **Contextual selection menu** floats above the current selection with the actions that apply to
   it (frame toggle, font size, color, group/ungroup, duplicate, delete).
 - **Local autosave** to the browser (localStorage) — the document, your shared-link list, and Drive
-  settings survive reloads.
+  settings survive reloads. Pasted screenshots are stored inside the document (downscaled to 1600px
+  and re-encoded), so a canvas full of them can outgrow the ~5MB localStorage quota; autosave then
+  quietly stops keeping up while export and Drive saves keep working on the full document.
 - **Import / Export** via the File menu: export the canvas as JSON (re-importable) or PNG.
 - **Share** → uploads the document and copies a public read-only URL (`/w/<id>`) anyone can open.
   Re-sharing the same canvas **updates the existing link** in place. Past links live in **My shared
@@ -42,10 +45,11 @@ screens, then **Share** to a public, login-free link. A web app (installable as 
 | --- | --- | --- | --- |
 | `V` | Select tool | `⌘Z` / `⌘⇧Z` | Undo / redo |
 | `B` | Box / shapes | `⌘D` | Duplicate |
-| `T` | Text | `⌘G` / `⌘⇧G` | Group / ungroup |
-| `I` | Image | `]` / `[` | Bring forward / send back |
-| `P` | Pen | `⌫` | Delete selection |
-| `Esc` | Clear tool or selection | hold `Space` | Pan (drag the canvas) |
+| `T` | Text | `⌘V` | Paste image from clipboard |
+| `I` | Image | `⌘G` / `⌘⇧G` | Group / ungroup |
+| `P` | Pen | `]` / `[` | Bring forward / send back |
+| `Esc` | Clear tool or selection | `⌫` | Delete selection |
+| hold `Space` | Pan (drag the canvas) | | |
 
 ## Project layout
 
@@ -61,6 +65,7 @@ src/
     Canvas.tsx        # interactive Konva stage: pan/zoom, marquee, place, drag+snap, transform, keys
     shapes.tsx        # Konva renderers per element kind + artboards (shared with viewer)
     snapping.ts       # edge/center snapping
+    bitmap.ts         # clipboard image → inlined, downscaled data URL for pasted screenshots
     icons.ts          # Lucide icon registry + search used by the icon tool and renderer
     color.ts          # grayscale swatch palette
     LabelEditor.tsx   # HTML overlay for editing labels

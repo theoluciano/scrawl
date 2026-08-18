@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Maximize, Minus, Plus, Redo2, Undo2 } from 'lucide-react'
 import { Canvas } from '../canvas/Canvas'
 import { stageHandle } from '../canvas/stageHandle'
@@ -28,6 +28,10 @@ function cameraForBounds(
 
 export function Editor() {
   const [toast, setToast] = useState<{ msg: string; url?: string } | null>(null)
+
+  // Stable identity: Editor re-renders on every pan/zoom frame (it watches the camera),
+  // and the canvas keys its window listeners off this callback.
+  const showToast = useCallback((msg: string) => setToast({ msg }), [])
 
   const camera = useStore((s) => s.camera)
   const canUndo = useStore((s) => s.past.length > 0)
@@ -209,7 +213,7 @@ export function Editor() {
 
   return (
     <div className="editor">
-      <Canvas />
+      <Canvas onToast={showToast} />
 
       <TopBar
         onNew={onNew}

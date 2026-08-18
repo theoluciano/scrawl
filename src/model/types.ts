@@ -40,6 +40,12 @@ export interface ScrawlElement {
    * resizes, and snaps like any other element (stroke width stays constant).
    */
   points?: number[]
+  /**
+   * Bitmap contents for an 'image' element, as a self-contained data URL (pasted from
+   * the clipboard). Absent = the low-fi crossed-box placeholder. Documents travel as
+   * one JSON blob, so the bytes live inline; see canvas/bitmap.ts for the size limits.
+   */
+  src?: string
   /** Elements sharing a groupId form a single-level group; absent = ungrouped. */
   groupId?: string
 }

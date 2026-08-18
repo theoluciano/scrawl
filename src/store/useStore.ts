@@ -1,10 +1,11 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware'
 import { nanoid } from 'nanoid'
 import type { Artboard, Camera, ScrawlDocument, ScrawlElement } from '../model/types'
 import { newDocument } from '../model/document'
 import type { ElementSpec, FrameSpec } from '../model/palette'
 import type { DriveFileRef } from '../drive'
+import { placedSize, type Bitmap } from '../canvas/bitmap'
 
 const now = () => new Date().toISOString()
 const HISTORY_LIMIT = 100
@@ -24,6 +25,27 @@ function remapGroup() {
       m.set(el.groupId, next)
     }
     return { ...el, groupId: next }
+  }
+}
+
+/**
+ * State patch that appends one element as a single undoable step — the shape every
+ * "place something" action shares. Overrides let a caller opt out of the defaults
+ * (the pen leaves its stroke unselected; the tool palette drops text into editing).
+ */
+function addElement(
+  s: StoreState,
+  el: ScrawlElement,
+  overrides?: Partial<Pick<StoreState, 'selectedIds' | 'editingId' | 'activeTool'>>,
+) {
+  return {
+    past: [...s.past, s.doc].slice(-HISTORY_LIMIT),
+    future: [],
+    doc: { ...s.doc, updatedAt: now(), elements: [...s.doc.elements, el] },
+    selectedIds: [el.id],
+    duplicateOffset: null,
+    editingId: null,
+    ...overrides,
   }
 }
 
@@ -124,6 +146,12 @@ interface StoreState {
     bounds: { x: number; y: number; w: number; h: number },
     points: number[],
   ) => void
+  /**
+   * Drop a pasted bitmap on the canvas as an 'image' element centered on `center`
+   * (world space), sized by placedSize and left selected so it can be moved or
+   * resized straight away.
+   */
+  placeImage: (bitmap: Bitmap, center: { x: number; y: number }) => void
   updateNodes: (patches: { id: string; patch: NodePatch }[]) => void
   deleteSelected: () => void
   duplicateSelected: () => void
@@ -166,6 +194,64 @@ interface StoreState {
   setDriveEverConnected: (v: boolean) => void
   /** Set the folder path new scrawls are saved into. */
   setDriveFolder: (path: string) => void
+}
+
+/** The slice of the store written to localStorage (mirrors partialize below). */
+type Persisted = Pick<
+  StoreState,
+  'doc' | 'recents' | 'currentShare' | 'driveFile' | 'driveEverConnected' | 'driveFolder'
+>
+
+/**
+ * Longest autosave lags an edit: changes arriving inside the window collapse into one
+ * write. persist writes on every store change, and a drag or resize changes the store
+ * every frame — cheap when a document was a few KB of vectors, much less so now that a
+ * pasted screenshot puts real bytes in it. The cost is losing at most this much work to
+ * a crash; a close or tab switch flushes first.
+ */
+const AUTOSAVE_DEBOUNCE_MS = 400
+
+let pending: { name: string; value: StorageValue<Persisted> } | null = null
+let pendingTimer: ReturnType<typeof setTimeout> | null = null
+
+function flushAutosave() {
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer)
+    pendingTimer = null
+  }
+  if (!pending) return
+  const { name, value } = pending
+  pending = null
+  try {
+    localStorage.setItem(name, JSON.stringify(value))
+  } catch (e) {
+    // Documents holding pasted screenshots can outgrow the browser's ~5MB quota. The
+    // open canvas is unaffected and File ▸ Export / Save to Drive still take the whole
+    // thing, so autosave just stops keeping up rather than the edit failing.
+    console.warn('Scrawl: autosave skipped — browser storage is full.', e)
+  }
+}
+
+// Losing the tab mid-debounce would drop the last edits, so write them out first.
+window.addEventListener('pagehide', flushAutosave)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushAutosave()
+})
+
+/** localStorage autosave: coalesced while edits are in flight, tolerant of a full quota. */
+const autosaveStorage: PersistStorage<Persisted> = {
+  getItem: (name) => {
+    const str = localStorage.getItem(name)
+    return str ? (JSON.parse(str) as StorageValue<Persisted>) : null
+  },
+  setItem: (name, value) => {
+    pending = { name, value }
+    if (pendingTimer === null) pendingTimer = setTimeout(flushAutosave, AUTOSAVE_DEBOUNCE_MS)
+  },
+  removeItem: (name) => {
+    pending = null
+    localStorage.removeItem(name)
+  },
 }
 
 export const useStore = create<StoreState>()(
@@ -246,16 +332,13 @@ export const useStore = create<StoreState>()(
             label: tool.spec.defaultLabel ?? '',
             ...(tool.spec.icon ? { icon: tool.spec.icon } : {}),
           }
-          set((s) => ({
-            past: [...s.past, s.doc].slice(-HISTORY_LIMIT),
-            future: [],
-            doc: { ...s.doc, updatedAt: now(), elements: [...s.doc.elements, el] },
-            selectedIds: [el.id],
-            duplicateOffset: null,
-            // Drop straight into label editing for text elements.
-            editingId: tool.spec.kind === 'text' ? el.id : null,
-            activeTool: keepTool ? s.activeTool : null,
-          }))
+          set((s) =>
+            addElement(s, el, {
+              // Drop straight into label editing for text elements.
+              editingId: tool.spec.kind === 'text' ? el.id : null,
+              activeTool: keepTool ? s.activeTool : null,
+            }),
+          )
         } else {
           const count = get().doc.artboards.filter((a) => a.frame === tool.spec.frame).length
           const ab: Artboard = {
@@ -288,15 +371,23 @@ export const useStore = create<StoreState>()(
           label: '',
           points,
         }
-        set((s) => ({
-          past: [...s.past, s.doc].slice(-HISTORY_LIMIT),
-          future: [],
-          doc: { ...s.doc, updatedAt: now(), elements: [...s.doc.elements, el] },
-          // Deliberately unselected: a bounding box after every stroke interrupts sketching.
-          selectedIds: [],
-          duplicateOffset: null,
-          editingId: null,
-        }))
+        // Deliberately unselected: a bounding box after every stroke interrupts sketching.
+        set((s) => addElement(s, el, { selectedIds: [] }))
+      },
+
+      placeImage: (bitmap, center) => {
+        const { w, h } = placedSize(bitmap)
+        const el: ScrawlElement = {
+          id: nanoid(8),
+          kind: 'image',
+          x: Math.round(center.x - w / 2),
+          y: Math.round(center.y - h / 2),
+          w,
+          h,
+          label: '',
+          src: bitmap.src,
+        }
+        set((s) => addElement(s, el))
       },
 
       updateNodes: (patches) =>
@@ -544,6 +635,7 @@ export const useStore = create<StoreState>()(
     }),
     {
       name: 'scrawl-doc-v2',
+      storage: autosaveStorage,
       partialize: (s) => ({
         doc: s.doc,
         recents: s.recents,

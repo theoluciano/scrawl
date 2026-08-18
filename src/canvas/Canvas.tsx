@@ -2,12 +2,14 @@ import Konva from 'konva'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Group, Layer, Line, Rect, Stage, Transformer } from 'react-konva'
 import { useStore, type ActiveTool } from '../store/useStore'
+import type { Camera } from '../model/types'
 import { ELEMENT_GROUPS, PEN_SPEC, SHAPE_SPECS } from '../model/palette'
 import { ArtboardShapes, ElementShapes } from './shapes'
 import { snapBounds } from './snapping'
 import { SELECT, SNAP_THRESHOLD, TEXT } from './constants'
 import { LabelEditor } from './LabelEditor'
 import { stageHandle } from './stageHandle'
+import { bitmapFromBlob, imageBlobFrom } from './bitmap'
 
 /** Drags smaller than this (screen px) count as a click → place at default size. */
 const CLICK_DRAG_THRESHOLD = 6
@@ -20,16 +22,43 @@ const DRAW_PAD = 4
 /** True when the given tool is the freehand pen. */
 const isPenTool = (t: ActiveTool | null) => t?.type === 'element' && t.spec.kind === 'drawing'
 
+/** True when the event is aimed at a text field, where the canvas shouldn't grab keys. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  const tag = (target as HTMLElement | null)?.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA'
+}
+
 /** Drop any selection left over from a modifier-suspend, skipping the no-op case. */
 function clearPenSelection() {
   const s = useStore.getState()
   if (s.selectedIds.length) s.setSelection([])
 }
 
+/** Screen (stage) point → world point under the given camera. */
+function toWorld(camera: Camera, p: { x: number; y: number }) {
+  return { x: (p.x - camera.x) / camera.zoom, y: (p.y - camera.y) / camera.zoom }
+}
+
+/**
+ * Where a pasted image should be centered (world space): the last pointer position over
+ * the canvas if it's still on screen — the camera may have moved since — else the
+ * viewport center.
+ */
+function pasteCenter(pointer: { x: number; y: number } | null): { x: number; y: number } {
+  const { camera, viewport } = useStore.getState()
+  if (pointer) {
+    const sx = pointer.x * camera.zoom + camera.x
+    const sy = pointer.y * camera.zoom + camera.y
+    if (sx >= 0 && sy >= 0 && sx <= viewport.w && sy <= viewport.h) return pointer
+  }
+  return toWorld(camera, { x: viewport.w / 2, y: viewport.h / 2 })
+}
+
 /** Kinds whose label is rendered (and therefore editable via double-click). */
 const LABELED_KINDS = new Set(['text', 'input', 'textarea', 'button', 'checkbox', 'radio', 'dropdown'])
 
-export function Canvas() {
+/** onToast surfaces canvas-level failures (a clipboard image that won't decode). */
+export function Canvas({ onToast }: { onToast?: (msg: string) => void }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Konva.Stage>(null)
   const trRef = useRef<Konva.Transformer>(null)
@@ -73,6 +102,8 @@ export function Canvas() {
     camY: number
     releasePending: boolean
   } | null>(null)
+  /** Last world-space pointer position seen over the stage; where a paste lands. */
+  const pointerRef = useRef<{ x: number; y: number } | null>(null)
 
   const doc = useStore((s) => s.doc)
   const selectedIds = useStore((s) => s.selectedIds)
@@ -88,6 +119,7 @@ export function Canvas() {
     setInteracting,
     placeAt,
     placeDrawing,
+    placeImage,
     pushHistory,
     updateNodes,
     setSelection,
@@ -170,8 +202,7 @@ export function Canvas() {
   // Keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (isTypingTarget(e.target)) return
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
       if (mod && key === 'z') {
@@ -254,12 +285,11 @@ export function Canvas() {
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat) return
-      const target = e.target as HTMLElement | null
-      const tag = target?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (isTypingTarget(e.target)) return
       // Space would otherwise scroll the page or re-fire a just-clicked toolbar button.
       e.preventDefault()
-      if (tag === 'BUTTON') target?.blur()
+      const target = e.target as HTMLElement | null
+      if (target?.tagName === 'BUTTON') target.blur()
       // Mid element-drag: flipping draggable off would make Konva abort the drag.
       if (dragStart.current) return
       setSpacePan(true)
@@ -289,6 +319,26 @@ export function Canvas() {
     }
   }, [])
 
+  // Paste a screenshot (or any clipboard image) onto the canvas as an image element.
+  // Non-image pastes are left alone so the browser's own handling still applies.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (isTypingTarget(e.target)) return
+      const blob = imageBlobFrom(e.clipboardData)
+      if (!blob) return
+      e.preventDefault()
+      // Decoding + re-encoding is async, so capture the drop point now: by the time
+      // the bitmap is ready the pointer may have moved somewhere else entirely.
+      const center = pasteCenter(pointerRef.current)
+      bitmapFromBlob(blob).then(
+        (bitmap) => placeImage(bitmap, center),
+        (err: Error) => onToast?.(`Could not paste that image — ${err.message}.`),
+      )
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [placeImage, onToast])
+
   function onWheel(e: Konva.KonvaEventObject<WheelEvent>) {
     e.evt.preventDefault()
     const stage = stageRef.current
@@ -313,10 +363,6 @@ export function Canvas() {
     } else {
       setCamera({ x: camera.x - e.evt.deltaX, y: camera.y - e.evt.deltaY, zoom: camera.zoom })
     }
-  }
-
-  function toWorld(p: { x: number; y: number }) {
-    return { x: (p.x - camera.x) / camera.zoom, y: (p.y - camera.y) / camera.zoom }
   }
 
   /** Finish a modifier release that arrived mid-gesture: back to the pen, selection dropped. */
@@ -344,7 +390,7 @@ export function Canvas() {
     if (armedTool) {
       const pointer = stageRef.current?.getPointerPosition()
       if (!pointer) return
-      const w = toWorld(pointer)
+      const w = toWorld(camera, pointer)
       // The pen draws a freehand path instead of dragging out a placement box.
       if (isPenTool(armedTool)) {
         setDrawing([w.x, w.y])
@@ -359,7 +405,7 @@ export function Canvas() {
       if (editingId) endEditing()
       const pointer = stageRef.current?.getPointerPosition()
       if (!pointer) return
-      const w = toWorld(pointer)
+      const w = toWorld(camera, pointer)
       marqueeRef.current = {
         additive: e.evt.shiftKey,
         startSel: e.evt.shiftKey ? [...useStore.getState().selectedIds] : [],
@@ -380,7 +426,8 @@ export function Canvas() {
       })
       return
     }
-    const w = toWorld(pointer)
+    const w = toWorld(camera, pointer)
+    pointerRef.current = w
     if (drawing) setDrawing([...drawing, w.x, w.y])
     else if (placing) setPlacing({ ...placing, x1: w.x, y1: w.y })
     else if (marquee) setMarquee({ ...marquee, x1: w.x, y1: w.y })

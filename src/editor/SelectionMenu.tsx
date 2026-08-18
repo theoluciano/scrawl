@@ -61,6 +61,10 @@ export function SelectionMenu() {
   const nodes = [...artboards, ...elements]
   if (!nodes.length) return null
 
+  // A pasted bitmap draws its own pixels, so a color has nothing to tint: the swatches
+  // only show when at least one selected element can actually take one.
+  const colorable = elements.filter((e) => !(e.kind === 'image' && e.src))
+
   // Group when 2+ elements aren't already a single group; ungroup when any is grouped.
   const groupIds = new Set(elements.map((e) => e.groupId))
   const allOneGroup = elements.length >= 2 && groupIds.size === 1 && !groupIds.has(undefined)
@@ -121,7 +125,7 @@ export function SelectionMenu() {
 
   function applyColor(value: string) {
     pushHistory()
-    updateNodes(elements.map((e) => ({ id: e.id, patch: { color: value } })))
+    updateNodes(colorable.map((e) => ({ id: e.id, patch: { color: value } })))
     setColorOpen(false)
   }
 
@@ -164,7 +168,7 @@ export function SelectionMenu() {
           <div className="menu-divider" />
         </>
       )}
-      {elements.length > 0 && (
+      {colorable.length > 0 && (
         <>
           <div className="toolbar-frames" ref={colorRef}>
             <button
@@ -180,7 +184,7 @@ export function SelectionMenu() {
                 <div className="popover-title">Color</div>
                 <div className="color-swatches">
                   {COLOR_SWATCHES.map((swatch) => {
-                    const active = elements.every((e) => e.color === swatch.value)
+                    const active = colorable.every((e) => e.color === swatch.value)
                     return (
                       <button
                         key={swatch.value}
